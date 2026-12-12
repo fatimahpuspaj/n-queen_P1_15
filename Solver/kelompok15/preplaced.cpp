@@ -1,85 +1,109 @@
 
 #include "nqueens.h"
+
 #include <vector>
 #include <utility>
+#include <cstdint>
+#include <cstddef>
 
 namespace {
 
-inline int bitIndex(unsigned b) {
-    return ((b & 0xAAAu) != 0u)
-         | (((b & 0xCCCu) != 0u) << 1)
-         | (((b & 0xF0u) != 0u) << 2)
-         | (((b & 0xF00u) != 0u) << 3);
-}
+void backtrackBitmask(
+    int row,
+    int n,
+    uint64_t full,
+    const std::vector<uint64_t>& allowed,
+    uint64_t cols,
+    uint64_t left,
+    uint64_t right,
+    std::vector<int>& board,
+    std::vector<std::vector<int>>& solutions
+) {
+    if (row == n) {
+        solutions.push_back(board);
+        return;
+    }
 
-struct Solver {
-    int n, k;
-    int board[12];
-    int rows[12], shift[12];
+    uint64_t available = allowed[row] & ~(cols | left | right);
 
-    unsigned allowed[12];
-    unsigned sel[12];
+    bool fixed = board[row] != -1;
 
-    std::vector<std::vector<int>>* ans;
+    while (available) {
+        uint64_t bit = available & (~available + 1ULL);
+        available &= available - 1ULL;
 
-    void dfs(int i, unsigned cols, unsigned left, unsigned right) {
-        unsigned avail = allowed[i] & ~(cols | left | right);
-        int sh = shift[i];
+        int col = __builtin_ctzll(bit);
 
-        if (i == k - 2) {
-            int r = rows[i];
-            int lastRow = rows[i + 1];
-            unsigned lastAllow = allowed[i + 1];
-            bool ready = false;
-
-            while (avail) {
-                unsigned bit = avail & (0u - avail);
-                avail ^= bit;
-
-                unsigned last = lastAllow &
-                    ~((cols | bit) |
-                      ((left | bit) << sh) |
-                      ((right | bit) >> sh));
-
-                if (!last)
-                    continue;
-
-                if (!ready) {
-                    for (int j = 0; j < i; ++j)
-                        board[rows[j]] = bitIndex(sel[j]);
-
-                    ready = true;
-                }
-
-                board[r] = bitIndex(bit);
-
-                while (last) {
-                    unsigned b = last & (0u - last);
-                    last ^= b;
-
-                    board[lastRow] = bitIndex(b);
-                    ans->emplace_back(board, board + n);
-                }
-            }
-
-            return;
+        if (!fixed) {
+            board[row] = col;
         }
 
-        while (avail) {
-            unsigned bit = avail & (0u - avail);
-            avail ^= bit;
+        backtrackBitmask(
+            row + 1,
+            n,
+            full,
+            allowed,
+            cols | bit,
+            ((left | bit) << 1) & full,
+            (right | bit) >> 1,
+            board,
+            solutions
+        );
 
-            sel[i] = bit;
-
-            dfs(
-                i + 1,
-                cols | bit,
-                (left | bit) << sh,
-                (right | bit) >> sh
-            );
+        if (!fixed) {
+            board[row] = -1;
         }
     }
-};
+}
+
+void backtrackGeneral(
+    int row,
+    int n,
+    std::vector<int>& board,
+    std::vector<unsigned char>& usedCol,
+    std::vector<unsigned char>& diag1,
+    std::vector<unsigned char>& diag2,
+    std::vector<std::vector<int>>& solutions
+) {
+    if (row == n) {
+        solutions.push_back(board);
+        return;
+    }
+
+    if (board[row] != -1) {
+        backtrackGeneral(
+            row + 1, n, board,
+            usedCol, diag1, diag2, solutions
+        );
+        return;
+    }
+
+    int base = row + n - 1;
+
+    for (int col = 0; col < n; ++col) {
+        int d1 = base - col;
+        int d2 = row + col;
+
+        if (usedCol[col] || diag1[d1] || diag2[d2]) {
+            continue;
+        }
+
+        board[row] = col;
+        usedCol[col] = 1;
+        diag1[d1] = 1;
+        diag2[d2] = 1;
+
+        backtrackGeneral(
+            row + 1, n, board,
+            usedCol, diag1, diag2, solutions
+        );
+
+        board[row] = -1;
+        usedCol[col] = 0;
+        diag1[d1] = 0;
+        diag2[d2] = 0;
+    }
+}
 
 }
 
@@ -87,119 +111,111 @@ std::vector<std::vector<int>> solvePreplaced(
     int n,
     const std::vector<std::pair<int, int>>& preplaced
 ) {
-    std::vector<std::vector<int>> ans;
+    std::vector<std::vector<int>> solutions;
 
-    if (n < 1 || n > 12)
-        return ans;
-
-    Solver s{};
-    s.n = n;
-    s.ans = &ans;
-
-    const unsigned full = (1u << n) - 1u;
-
-    unsigned fr = 0;
-    unsigned fc = 0;
-    unsigned d1 = 0;
-    unsigned d2 = 0;
-
-    for (const auto& p : preplaced) {
-        int r = p.first;
-        int c = p.second;
-
-        if (r < 0 || r >= n || c < 0 || c >= n)
-            return ans;
-
-        unsigned R = 1u << r;
-        unsigned C = 1u << c;
-        unsigned A = 1u << (r + c);
-        unsigned B = 1u << (c - r + n - 1);
-
-        if ((fr & R) || (fc & C) || (d1 & A) || (d2 & B))
-            return ans;
-
-        fr |= R;
-        fc |= C;
-        d1 |= A;
-        d2 |= B;
-
-        s.board[r] = c;
+    if (n <= 0) {
+        return solutions;
     }
 
-    bool changed;
+    std::vector<int> board(n, -1);
 
-    do {
-        changed = false;
+    for (std::size_t i = 0; i < preplaced.size(); ++i) {
+        int r = preplaced[i].first;
+        int c = preplaced[i].second;
 
-        for (int r = 0; r < n; ++r) {
-            unsigned R = 1u << r;
+        if (r < 0 || r >= n || c < 0 || c >= n) {
+            return solutions;
+        }
 
-            if (fr & R)
-                continue;
+        for (std::size_t j = 0; j < i; ++j) {
+            int pr = preplaced[j].first;
+            int pc = preplaced[j].second;
 
-            unsigned a = full &
-                ~(fc | (d1 >> r) | (d2 >> (n - 1 - r)));
+            int dr = r - pr;
+            int dc = c - pc;
 
-            if (!a)
-                return ans;
-
-            if (!(a & (a - 1u))) {
-                int c = bitIndex(a);
-
-                fr |= R;
-                fc |= a;
-                d1 |= 1u << (r + c);
-                d2 |= 1u << (c - r + n - 1);
-
-                s.board[r] = c;
-                changed = true;
+            if (dr == 0 || dc == 0 || dr == dc || dr == -dc) {
+                return solutions;
             }
         }
-    } while (changed);
 
-    int k = 0;
-
-    for (int r = 0; r < n; ++r) {
-        if (fr & (1u << r))
-            continue;
-
-        unsigned a = full &
-            ~(fc | (d1 >> r) | (d2 >> (n - 1 - r)));
-
-        if (!a)
-            return ans;
-
-        s.rows[k] = r;
-        s.allowed[k] = a;
-        ++k;
+        board[r] = c;
     }
 
-    s.k = k;
+    if (n <= 63) {
+        uint64_t full = (1ULL << n) - 1ULL;
 
-    if (k == 0) {
-        ans.emplace_back(s.board, s.board + n);
-        return ans;
-    }
+        std::vector<uint64_t> allowed(n, full);
 
-    if (k == 1) {
-        unsigned avail = s.allowed[0];
-        int r = s.rows[0];
+        for (const auto& q : preplaced) {
+            int r = q.first;
+            int c = q.second;
 
-        while (avail) {
-            unsigned bit = avail & (0u - avail);
-            avail ^= bit;
+            uint64_t colBit = 1ULL << c;
 
-            s.board[r] = bitIndex(bit);
-            ans.emplace_back(s.board, s.board + n);
+            for (int row = 0; row < n; ++row) {
+                if (row == r) {
+                    continue;
+                }
+
+                allowed[row] &= ~colBit;
+
+                int distance = row > r ? row - r : r - row;
+
+                int leftCol = c - distance;
+                int rightCol = c + distance;
+
+                if (leftCol >= 0) {
+                    allowed[row] &= ~(1ULL << leftCol);
+                }
+
+                if (rightCol < n) {
+                    allowed[row] &= ~(1ULL << rightCol);
+                }
+            }
         }
 
-        return ans;
+        for (const auto& q : preplaced) {
+            allowed[q.first] = 1ULL << q.second;
+        }
+
+        backtrackBitmask(
+            0,
+            n,
+            full,
+            allowed,
+            0,
+            0,
+            0,
+            board,
+            solutions
+        );
+
+        return solutions;
     }
 
-    for (int i = 0; i < k - 1; ++i)
-        s.shift[i] = s.rows[i + 1] - s.rows[i];
+    std::vector<unsigned char> usedCol(n, 0);
+    std::vector<unsigned char> diag1(2 * n - 1, 0);
+    std::vector<unsigned char> diag2(2 * n - 1, 0);
 
-    s.dfs(0, 0, 0, 0);
+    for (const auto& q : preplaced) {
+        int r = q.first;
+        int c = q.second;
 
-    return ans;
+        usedCol[c] = 1;
+        diag1[r - c + n - 1] = 1;
+        diag2[r + c] = 1;
+    }
+
+    backtrackGeneral(
+        0,
+        n,
+        board,
+        usedCol,
+        diag1,
+        diag2,
+        solutions
+    );
+
+    return solutions;
 }
